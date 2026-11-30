@@ -86,9 +86,20 @@ const GEMINI_FLASH = 'gemini-flash';
 const TYPE_PLAMO = 'plamo';
 const GROUNDING_TARGET = 'ggg';
 
-const GEMINI_20_FLASH_API = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
-// const GEMINI_15_FLASH_API = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent';
-const GEMINI_15_PRO_API = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-pro:generateContent';
+// 設定ファイルで未指定の場合の既定値。モデル終了でエラーにならないよう latest エイリアスを使う
+const DEFAULT_GEMINI_FLASH_MODEL = 'gemini-flash-latest';
+const DEFAULT_GEMINI_PRO_MODEL = 'gemini-pro-latest';
+
+const geminiApi = (model: string) =>
+	`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+
+// 設定ファイルから読み込み、無ければデフォルト値
+const GEMINI_FLASH_MODEL = config.geminiFlashModel || DEFAULT_GEMINI_FLASH_MODEL;
+const GEMINI_PRO_MODEL = config.geminiProModel || DEFAULT_GEMINI_PRO_MODEL;
+
+const GEMINI_FLASH_API = geminiApi(GEMINI_FLASH_MODEL);
+const GEMINI_PRO_API = geminiApi(GEMINI_PRO_MODEL);
+
 const PLAMO_API = 'https://platform.preferredai.jp/api/completion/v1/chat/completions';
 
 const RANDOMTALK_DEFAULT_PROBABILITY = 0.02;// デフォルトのrandomTalk確率
@@ -119,6 +130,10 @@ export default class extends Module {
 		this.log('randomTalkProbability:' + this.randomTalkProbability);
 		this.log('randomTalkIntervalMinutes:' + (this.randomTalkIntervalMinutes / (60 * 1000)));
 		this.log('aichatGroundingWithGoogleSearchAlwaysEnabled:' + config.aichatGroundingWithGoogleSearchAlwaysEnabled);
+
+		// モデルのバージョンを記載
+		this.log('geminiFlashModel:' + GEMINI_FLASH_MODEL);
+		this.log('geminiProModel:' + GEMINI_PRO_MODEL);
 
 		// 定期的にデータを取得しaichatRandomTalkを行う
 		if (config.aichatRandomTalkEnabled) {
@@ -602,10 +617,10 @@ export default class extends Module {
 
 		// Gemini API用にAPIのURLと置き換え用タイプを変更
 		if (msg.includes([KIGO + GEMINI_FLASH])) {
-			exist.api = GEMINI_20_FLASH_API;
+			exist.api = GEMINI_FLASH_API;
 			reKigoType = RegExp(KIGO + GEMINI_FLASH, 'i');
 		} else if (msg.includes([KIGO + GEMINI_PRO])) {
-			exist.api = GEMINI_15_PRO_API;
+			exist.api = GEMINI_PRO_API;
 			reKigoType = RegExp(KIGO + GEMINI_PRO, 'i');
 		}
 
@@ -644,7 +659,7 @@ export default class extends Module {
 				aiChat = {
 					question: question,
 					prompt: prompt,
-					api: GEMINI_20_FLASH_API,
+					api: GEMINI_FLASH_API,
 					key: config.geminiProApiKey,
 					history: exist.history,
 					friendName: friendName,

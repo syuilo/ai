@@ -13,6 +13,8 @@ type Config = {
 	checkEmojisEnabled?: boolean;
 	checkEmojisAtOnce?: boolean;
 	geminiProApiKey?: string;
+	geminiFlashModel?: string;
+	geminiProModel?: string;
 	pLaMoApiKey?: string;
 	prompt?: string;
 	aichatRandomTalkEnabled?: boolean;
