@@ -14,6 +14,7 @@ type Config = {
 	checkEmojisAtOnce?: boolean;
 	geminiProApiKey?: string;
 	geminiFlashModel?: string;
+	geminiFlashFallbackModel?: string;
 	geminiProModel?: string;
 	pLaMoApiKey?: string;
 	prompt?: string;

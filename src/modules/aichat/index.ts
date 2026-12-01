@@ -6,7 +6,7 @@ import config from '@/config.js';
 import Friend from '@/friend.js';
 import urlToBase64 from '@/utils/url2base64.js';
 import urlToJson from '@/utils/url2json.js';
-import got from 'got';
+import got, { HTTPError } from 'got';
 import loki from 'lokijs';
 
 type AiChat = {
@@ -88,6 +88,7 @@ const GROUNDING_TARGET = 'ggg';
 
 // 設定ファイルで未指定の場合の既定値。モデル終了でエラーにならないよう latest エイリアスを使う
 const DEFAULT_GEMINI_FLASH_MODEL = 'gemini-flash-latest';
+const DEFAULT_GEMINI_FLASH_FALLBACK_MODEL = 'gemini-flash-lite-latest';
 const DEFAULT_GEMINI_PRO_MODEL = 'gemini-pro-latest';
 
 const geminiApi = (model: string) =>
@@ -95,9 +96,11 @@ const geminiApi = (model: string) =>
 
 // 設定ファイルから読み込み、無ければデフォルト値
 const GEMINI_FLASH_MODEL = config.geminiFlashModel || DEFAULT_GEMINI_FLASH_MODEL;
+const GEMINI_FLASH_FALLBACK_MODEL = config.geminiFlashFallbackModel || DEFAULT_GEMINI_FLASH_FALLBACK_MODEL;
 const GEMINI_PRO_MODEL = config.geminiProModel || DEFAULT_GEMINI_PRO_MODEL;
 
 const GEMINI_FLASH_API = geminiApi(GEMINI_FLASH_MODEL);
+const GEMINI_FLASH_FALLBACK_API = geminiApi(GEMINI_FLASH_FALLBACK_MODEL);
 const GEMINI_PRO_API = geminiApi(GEMINI_PRO_MODEL);
 
 const PLAMO_API = 'https://platform.preferredai.jp/api/completion/v1/chat/completions';
@@ -133,6 +136,7 @@ export default class extends Module {
 
 		// モデルのバージョンを記載
 		this.log('geminiFlashModel:' + GEMINI_FLASH_MODEL);
+		this.log('geminiFlashFallbackModel:' + GEMINI_FLASH_FALLBACK_MODEL);
 		this.log('geminiProModel:' + GEMINI_PRO_MODEL);
 
 		// 定期的にデータを取得しaichatRandomTalkを行う
@@ -263,8 +267,20 @@ export default class extends Module {
 		let res_data:any = null;
 		let responseText:string = '';
 		try {
-			res_data = await got.post(options,
-				{parseJson: (res: string) => JSON.parse(res)}).json();
+			try {
+				res_data = await got.post(options,
+					{parseJson: (res: string) => JSON.parse(res)}).json();
+			} catch (err: unknown) {
+				// 混雑(503)または上限超過(429)の場合、フォールバック先のモデルで再試行する
+				const status = err instanceof HTTPError ? err.response.statusCode : undefined;
+				if (status === 503 || status === 429) {
+					this.log(`Gemini returned ${status}. Retry with fallback model: ${GEMINI_FLASH_FALLBACK_MODEL}`);
+					res_data = await got.post({ ...options, url: GEMINI_FLASH_FALLBACK_API },
+						{parseJson: (res: string) => JSON.parse(res)}).json();
+				} else {
+					throw err;
+				}
+			}
 			this.log(JSON.stringify(res_data));
 			if (res_data.hasOwnProperty('candidates')) {
 				if (res_data.candidates?.length > 0) {
