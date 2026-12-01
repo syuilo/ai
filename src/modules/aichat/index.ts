@@ -331,7 +331,7 @@ export default class extends Module {
 				this.log(`${err.name}\n${err.message}\n${err.stack}`);
 			}
 		}
-		return responseText;
+		return { text: responseText, model: res_data?.modelVersion as string | undefined };
 	}
 
 	@bindThis
@@ -622,6 +622,7 @@ export default class extends Module {
 	@bindThis
 	private async handleAiChat(exist: AiChatHist, msg: Message) {
 		let text: string | null, aiChat: AiChat;
+		let modelName: string | undefined;
 		let prompt: string = '';
 		if (config.prompt) {
 			prompt = config.prompt;
@@ -687,7 +688,10 @@ export default class extends Module {
 				if (exist.grounding) {
 					aiChat.grounding = exist.grounding;
 				}
-				text = await this.genTextByGemini(aiChat, base64Files);
+				// 実際に使ったモデル名を設定する
+				const geminiResult = await this.genTextByGemini(aiChat, base64Files);
+				text = geminiResult.text;
+				modelName = geminiResult.model;
 				break;
 
 			case TYPE_PLAMO:
@@ -720,7 +724,8 @@ export default class extends Module {
 		}
 
 		this.log('Replying...');
-		msg.reply(serifs.aichat.post(text, exist.type)).then(reply => {
+		// モデル名が取れなければ従来通り type を表示
+		msg.reply(serifs.aichat.post(text, modelName ?? exist.type)).then(reply => {
 			// 履歴に登録
 			if (!exist.history) {
 				exist.history = [];
