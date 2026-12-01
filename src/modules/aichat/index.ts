@@ -6,7 +6,7 @@ import config from '@/config.js';
 import Friend from '@/friend.js';
 import urlToBase64 from '@/utils/url2base64.js';
 import urlToJson from '@/utils/url2json.js';
-import got from 'got';
+import got, { HTTPError } from 'got';
 import loki from 'lokijs';
 
 type AiChat = {
@@ -86,9 +86,23 @@ const GEMINI_FLASH = 'gemini-flash';
 const TYPE_PLAMO = 'plamo';
 const GROUNDING_TARGET = 'ggg';
 
-const GEMINI_20_FLASH_API = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
-// const GEMINI_15_FLASH_API = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent';
-const GEMINI_15_PRO_API = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-pro:generateContent';
+// 設定ファイルで未指定の場合の既定値。モデル終了でエラーにならないよう latest エイリアスを使う
+const DEFAULT_GEMINI_FLASH_MODEL = 'gemini-flash-latest';
+const DEFAULT_GEMINI_FLASH_FALLBACK_MODEL = 'gemini-flash-lite-latest';
+const DEFAULT_GEMINI_PRO_MODEL = 'gemini-pro-latest';
+
+const geminiApi = (model: string) =>
+	`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+
+// 設定ファイルから読み込み、無ければデフォルト値
+const GEMINI_FLASH_MODEL = config.geminiFlashModel || DEFAULT_GEMINI_FLASH_MODEL;
+const GEMINI_FLASH_FALLBACK_MODEL = config.geminiFlashFallbackModel || DEFAULT_GEMINI_FLASH_FALLBACK_MODEL;
+const GEMINI_PRO_MODEL = config.geminiProModel || DEFAULT_GEMINI_PRO_MODEL;
+
+const GEMINI_FLASH_API = geminiApi(GEMINI_FLASH_MODEL);
+const GEMINI_FLASH_FALLBACK_API = geminiApi(GEMINI_FLASH_FALLBACK_MODEL);
+const GEMINI_PRO_API = geminiApi(GEMINI_PRO_MODEL);
+
 const PLAMO_API = 'https://platform.preferredai.jp/api/completion/v1/chat/completions';
 
 const RANDOMTALK_DEFAULT_PROBABILITY = 0.02;// デフォルトのrandomTalk確率
@@ -119,6 +133,11 @@ export default class extends Module {
 		this.log('randomTalkProbability:' + this.randomTalkProbability);
 		this.log('randomTalkIntervalMinutes:' + (this.randomTalkIntervalMinutes / (60 * 1000)));
 		this.log('aichatGroundingWithGoogleSearchAlwaysEnabled:' + config.aichatGroundingWithGoogleSearchAlwaysEnabled);
+
+		// モデルのバージョンを記載
+		this.log('geminiFlashModel:' + GEMINI_FLASH_MODEL);
+		this.log('geminiFlashFallbackModel:' + GEMINI_FLASH_FALLBACK_MODEL);
+		this.log('geminiProModel:' + GEMINI_PRO_MODEL);
 
 		// 定期的にデータを取得しaichatRandomTalkを行う
 		if (config.aichatRandomTalkEnabled) {
@@ -248,8 +267,20 @@ export default class extends Module {
 		let res_data:any = null;
 		let responseText:string = '';
 		try {
-			res_data = await got.post(options,
-				{parseJson: (res: string) => JSON.parse(res)}).json();
+			try {
+				res_data = await got.post(options,
+					{parseJson: (res: string) => JSON.parse(res)}).json();
+			} catch (err: unknown) {
+				// 混雑(503)または上限超過(429)の場合、フォールバック先のモデルで再試行する
+				const status = err instanceof HTTPError ? err.response.statusCode : undefined;
+				if (status === 503 || status === 429) {
+					this.log(`Gemini returned ${status}. Retry with fallback model: ${GEMINI_FLASH_FALLBACK_MODEL}`);
+					res_data = await got.post({ ...options, url: GEMINI_FLASH_FALLBACK_API },
+						{parseJson: (res: string) => JSON.parse(res)}).json();
+				} else {
+					throw err;
+				}
+			}
 			this.log(JSON.stringify(res_data));
 			if (res_data.hasOwnProperty('candidates')) {
 				if (res_data.candidates?.length > 0) {
@@ -300,7 +331,7 @@ export default class extends Module {
 				this.log(`${err.name}\n${err.message}\n${err.stack}`);
 			}
 		}
-		return responseText;
+		return { text: responseText, model: res_data?.modelVersion as string | undefined };
 	}
 
 	@bindThis
@@ -591,6 +622,7 @@ export default class extends Module {
 	@bindThis
 	private async handleAiChat(exist: AiChatHist, msg: Message) {
 		let text: string | null, aiChat: AiChat;
+		let modelName: string | undefined;
 		let prompt: string = '';
 		if (config.prompt) {
 			prompt = config.prompt;
@@ -602,10 +634,10 @@ export default class extends Module {
 
 		// Gemini API用にAPIのURLと置き換え用タイプを変更
 		if (msg.includes([KIGO + GEMINI_FLASH])) {
-			exist.api = GEMINI_20_FLASH_API;
+			exist.api = GEMINI_FLASH_API;
 			reKigoType = RegExp(KIGO + GEMINI_FLASH, 'i');
 		} else if (msg.includes([KIGO + GEMINI_PRO])) {
-			exist.api = GEMINI_15_PRO_API;
+			exist.api = GEMINI_PRO_API;
 			reKigoType = RegExp(KIGO + GEMINI_PRO, 'i');
 		}
 
@@ -644,7 +676,7 @@ export default class extends Module {
 				aiChat = {
 					question: question,
 					prompt: prompt,
-					api: GEMINI_20_FLASH_API,
+					api: GEMINI_FLASH_API,
 					key: config.geminiProApiKey,
 					history: exist.history,
 					friendName: friendName,
@@ -656,7 +688,10 @@ export default class extends Module {
 				if (exist.grounding) {
 					aiChat.grounding = exist.grounding;
 				}
-				text = await this.genTextByGemini(aiChat, base64Files);
+				// 実際に使ったモデル名を設定する
+				const geminiResult = await this.genTextByGemini(aiChat, base64Files);
+				text = geminiResult.text;
+				modelName = geminiResult.model;
 				break;
 
 			case TYPE_PLAMO:
@@ -689,7 +724,8 @@ export default class extends Module {
 		}
 
 		this.log('Replying...');
-		msg.reply(serifs.aichat.post(text, exist.type)).then(reply => {
+		// モデル名が取れなければ従来通り type を表示
+		msg.reply(serifs.aichat.post(text, modelName ?? exist.type)).then(reply => {
 			// 履歴に登録
 			if (!exist.history) {
 				exist.history = [];
