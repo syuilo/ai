@@ -696,8 +696,8 @@ export default class extends Module {
 			}
 			exist.history.push({ role: 'user', content: question });
 			exist.history.push({ role: 'model', content: text });
-			// 履歴が10件を超えた場合、古いものを削除
-			if (exist.history.length > 10) {
+			// 履歴が10件を超えた場合、古いものから削除（user/modelの組を保つ）
+			while (exist.history.length > 10) {
 				exist.history.shift();
 			}
 			this.aichatHist.insertOne({
@@ -713,7 +713,7 @@ export default class extends Module {
 			this.log('Subscribe&Set Timer...');
 
 			// メンションをsubscribe
-			this.subscribeReply(reply.id, reply.id);
+			this.subscribeReply(reply.id, false, reply.id);
 
 			// タイマーセット
 			this.setTimeoutWithPersistence(TIMEOUT_TIME, {
